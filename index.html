@@ -4,6 +4,9 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
 <meta name="theme-color" content="#000000">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>المقاولون العرب | ليبيا – رحلة بناء المستقبل</title>
 <style>
   :root {
@@ -127,6 +130,14 @@
   #buffering { position: absolute; top: 50%; left: 50%; margin: -24px 0 0 -24px; z-index: 6; width: 48px; height: 48px; display: none; pointer-events: none; }
   #buffering .ring { width: 48px; height: 48px; border-width: 3px; }
 
+  #toast {
+    position: absolute; left: 50%; top: 50%; z-index: 12; transform: translate(-50%, -50%) scale(.95);
+    max-width: 86%; text-align: center; padding: 14px 22px; border-radius: 16px; font-size: 15px; line-height: 1.5;
+    background: rgba(18,18,22,.85); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+    opacity: 0; pointer-events: none; transition: .3s; direction: ltr;
+  }
+  #toast.show { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+
   /* Hints (desktop only) */
   #hint {
     position: absolute; left: 50%; bottom: 120px; transform: translateX(-50%); z-index: 8; direction: ltr;
@@ -169,6 +180,7 @@
 
   <button id="unmute"><svg viewBox="0 0 24 24"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3A4.5 4.5 0 0 0 14 8v8a4.5 4.5 0 0 0 2.5-4zM14 3.2v2.1a7 7 0 0 1 0 13.4v2.1a9 9 0 0 0 0-17.6z"/></svg><span>اضغط لتشغيل الصوت</span></button>
 
+  <div id="toast"></div>
   <div id="hint"><span><kbd>Space</kbd>Play / Pause</span><span><kbd>←</kbd>-10s</span><span><kbd>→</kbd>+10s</span><span><kbd>F</kbd>Fullscreen</span><span><kbd>M</kbd>Mute</span></div>
 
   <div id="controls">
@@ -235,6 +247,7 @@
   function onState(e) {
     var s = e.data;
     playing = (s === YT.PlayerState.PLAYING);
+    if (playing) { setQ(); setTimeout(setQ, 1500); }
     if (s === YT.PlayerState.PLAYING || s === YT.PlayerState.PAUSED) $("loader").classList.add("hide");
     $("buffering").style.display = (s === YT.PlayerState.BUFFERING) ? "block" : "none";
     if (s === YT.PlayerState.ENDED) { player.seekTo(0); player.playVideo(); } // loop
@@ -264,10 +277,40 @@
     $("unmute").style.display = "none"; mutedByAutoplay = false;
     updateMuteIcon(); poke();
   }
+  function isFS() { var d = document; return !!(d.fullscreenElement || d.webkitFullscreenElement); }
+  function toast(msg) {
+    var t = $("toast"); t.textContent = msg; t.classList.add("show");
+    clearTimeout(t._t); t._t = setTimeout(function () { t.classList.remove("show"); }, 4500);
+  }
+  function enterFS() {
+    var r = stage.requestFullscreen || stage.webkitRequestFullscreen || stage.webkitEnterFullscreen;
+    if (r) {
+      var p = r.call(stage);
+      var lock = function () {
+        try { if (screen.orientation && screen.orientation.lock) screen.orientation.lock("landscape").catch(function () {}); } catch (e) {}
+      };
+      if (p && p.then) p.then(lock).catch(function () {}); else lock();
+      return true;
+    }
+    return false;
+  }
   function toggleFS() {
-    var d = document, fs = d.fullscreenElement || d.webkitFullscreenElement;
-    if (!fs) { var r = stage.requestFullscreen || stage.webkitRequestFullscreen; if (r) r.call(stage); }
-    else { (d.exitFullscreen || d.webkitExitFullscreen).call(d); }
+    var d = document;
+    if (isFS()) {
+      try { if (screen.orientation && screen.orientation.unlock) screen.orientation.unlock(); } catch (e) {}
+      (d.exitFullscreen || d.webkitExitFullscreen).call(d);
+    } else if (!enterFS()) {
+      // iPhone Safari does not allow fullscreen for web pages
+      var standalone = window.navigator.standalone;
+      if (!standalone) toast("iPhone: tap Share ← Add to Home Screen, then open it from there for true fullscreen");
+    }
+  }
+
+  /* Best-effort request for 1080p (YouTube may still adapt to your connection) */
+  function setQ() {
+    if (!ready) return;
+    try { player.setPlaybackQualityRange && player.setPlaybackQualityRange("hd1080", "hd1080"); } catch (e) {}
+    try { player.setPlaybackQuality("hd1080"); } catch (e) {}
   }
   function flash(svg) {
     var f = $("flash"); f.innerHTML = svg; f.classList.remove("show"); void f.offsetWidth; f.classList.add("show");
@@ -344,8 +387,16 @@
   $("fwd").onclick = function (e) { e.stopPropagation(); skip(1); };
   $("mute").onclick = function (e) { e.stopPropagation(); toggleMute(); };
   $("fsbtn").onclick = function (e) { e.stopPropagation(); toggleFS(); };
-  // iOS iPhone doesn't support element fullscreen; hide the button there
-  if (!(stage.requestFullscreen || stage.webkitRequestFullscreen)) $("fsbtn").style.display = "none";
+  // On touch devices, go fullscreen automatically on the first tap
+  if (matchMedia("(pointer: coarse)").matches) {
+    var autoFS = function () {
+      window.removeEventListener("click", autoFS, true);
+      if (!isFS()) enterFS();
+    };
+    window.addEventListener("click", autoFS, true);
+  }
+  document.addEventListener("fullscreenchange", poke);
+  document.addEventListener("webkitfullscreenchange", poke);
 
   /* ---- Keyboard ---- */
   window.addEventListener("keydown", function (e) {
